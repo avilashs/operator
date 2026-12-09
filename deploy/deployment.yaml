@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pvc-resizer
+  namespace: pvc-resizer
+  labels: {app: pvc-resizer}
+spec:
+  replicas: 1            # one writer; a second replica would race on the same PVCs
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: pvc-resizer}
+  template:
+    metadata:
+      labels: {app: pvc-resizer}
+    spec:
+      serviceAccountName: pvc-resizer
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: pvc-resizer
+          image: ghcr.io/avilashs/pvc-resizer:v0.2.0
+          env:
+            - {name: INTERVAL_SECONDS, value: "60"}
+            - {name: STATS_SOURCE, value: kubelet}      # or "prometheus" plus PROMETHEUS_URL
+            - {name: DEFAULT_THRESHOLD, value: "80"}
+            - {name: DEFAULT_INCREASE, value: "20%"}
+            - {name: DEFAULT_MAX_SIZE, value: "1Ti"}
+            - {name: DEFAULT_COOLDOWN, value: "15m"}
+            - {name: DRY_RUN, value: "false"}
+          ports:
+            - {name: metrics, containerPort: 8000}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pvc-resizer-metrics
+  namespace: pvc-resizer
+  labels: {app: pvc-resizer}
+spec:
+  selector: {app: pvc-resizer}
+  ports:
+    - {name: metrics, port: 8000, targetPort: metrics}

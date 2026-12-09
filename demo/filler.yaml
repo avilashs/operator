@@ -1,0 +1,59 @@
+# A database stand-in that writes 200 MiB every 15 s into a small, opted-in volume.
+# Needs a StorageClass with allowVolumeExpansion: true (AKS managed-csi, EKS gp3, GKE standard-rwo).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-filler
+  namespace: demo
+  annotations:
+    pvc-resizer.techieowl.io/enabled: "true"
+    pvc-resizer.techieowl.io/threshold: "80"
+    pvc-resizer.techieowl.io/increase: "50%"
+    pvc-resizer.techieowl.io/max-size: "12Gi"
+    pvc-resizer.techieowl.io/cooldown: "2m"
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: managed-csi
+  resources:
+    requests:
+      storage: 4Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: filler
+  namespace: demo
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: filler}
+  template:
+    metadata:
+      labels: {app: filler}
+    spec:
+      containers:
+        - name: filler
+          image: busybox:1.37
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              i=0
+              while true; do
+                if dd if=/dev/zero of=/data/chunk-$i bs=1M count=200 2>/dev/null; then
+                  i=$((i+1)); echo "wrote chunk $i"; df -h /data | tail -1
+                else
+                  echo "write failed: disk full"; rm -f /data/chunk-$i
+                fi
+                sleep 15
+              done
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: data-filler}
